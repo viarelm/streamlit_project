@@ -286,22 +286,26 @@ def display_clustering_results(
     plot_args
 ):
     """
-    Fungsi terpusat untuk menampilkan SEMUA visualisasi hasil, dengan peta di bagian bawah.
+    Fungsi terpusat untuk menampilkan SEMUA visualisasi hasil analisis clustering.
+    Fitur Boxplot ditampilkan dalam grid 2 kolom.
     """
 
-    # --- Visualisasi Sebaran Data Ternormalisasi ---
-    st.subheader("Visualisasi Sebaran (Data Ternormalisasi)")
+    # =========================================================================
+    # 1. VISUALISASI SEBARAN (SCATTER PLOT)
+    # =========================================================================
+    st.subheader("1. Visualisasi Sebaran (Data Ternormalisasi)")
     plot_col1, plot_col2 = st.columns(2)
     feat_x = plot_col1.selectbox("Pilih Fitur Sumbu X", features_for_scaling, index=0, key=f"{method_name}_x")
     feat_y_index = 1 if len(features_for_scaling) > 1 else 0
     feat_y = plot_col2.selectbox("Pilih Fitur Sumbu Y", features_for_scaling, index=feat_y_index, key=f"{method_name}_y")
 
-    fig_scatter, ax_scatter = plt.subplots(figsize=(6, 5))
+    fig_scatter, ax_scatter = plt.subplots(figsize=(8, 6))
     plot_data = data_clustering.copy()
     plot_data['Cluster_Label'] = data_original['Cluster_Label'] 
 
-    sns.scatterplot(data=plot_data, x=feat_x, y=feat_y, hue='Cluster_Label', palette="Set1", s=50, alpha=0.7, ax=ax_scatter)
+    sns.scatterplot(data=plot_data, x=feat_x, y=feat_y, hue='Cluster_Label', palette="Set1", s=60, alpha=0.7, ax=ax_scatter)
 
+    # Plot Centroid (Khusus K-Means)
     if method_name == "Intelligent K-Means" and 'centroids' in plot_args:
         centroids = plot_args['centroids']
         try:
@@ -309,284 +313,225 @@ def display_clustering_results(
             y_index = features_for_scaling.index(feat_y)
             ax_scatter.scatter(centroids[:, x_index], centroids[:, y_index], marker='X', s=200, c='black', edgecolor='white', label='Centroids')
         except (ValueError, IndexError):
-            st.warning("Gagal memplot centroid karena ketidaksesuaian fitur.")
+            pass
 
-    ax_scatter.set_title(f"Visualisasi Sebaran Cluster ({method_name})")
-    ax_scatter.set_xlabel(f"{feat_x} (Ternormalisasi)")
-    ax_scatter.set_ylabel(f"{feat_y} (Ternormalisasi)")
-    ax_scatter.set_xlim(-0.1, 1.1)
-    ax_scatter.set_ylim(-0.1, 1.1)
+    ax_scatter.set_title(f"Sebaran Cluster ({method_name})", fontsize=14)
     ax_scatter.legend(title="Cluster", bbox_to_anchor=(1.05, 1), loc='upper left')
+    
     col_kiri, col_plot, col_kanan = st.columns([1, 3, 1])
-
     with col_plot:
         st.pyplot(fig_scatter, use_container_width=True)
 
+    # Download Button Scatter
     buf_png = io.BytesIO()
     fig_scatter.savefig(buf_png, format="png", bbox_inches='tight')
-
     buf_pdf = io.BytesIO()
     fig_scatter.savefig(buf_pdf, format="pdf", bbox_inches='tight')
 
-
-    st.markdown("""
-    <style>
-        [data-testid="stHorizontalBlock"] {
-            gap: 0.25rem; 
-        }
-    </style>
-    """, unsafe_allow_html=True)
     dl_col1, dl_col2 = st.columns(2)
-
     with dl_col1:
-        st.download_button(
-            label="📥 Download as PNG",
-            data=buf_png.getvalue(),  
-            file_name=f"scatter_plot_{feat_x}_vs_{feat_y}.png",
-            mime="image/png",
-            use_container_width=True 
-        )
-
+        st.download_button("📥 Download Scatter (PNG)", buf_png.getvalue(), f"scatter_{feat_x}_{feat_y}.png", "image/png", use_container_width=True)
     with dl_col2:
-        st.download_button(
-            label="📥 Download as PDF",
-            data=buf_pdf.getvalue(), 
-            file_name=f"scatter_plot_{feat_x}_vs_{feat_y}.pdf",
-            mime="application/pdf",
-            use_container_width=True 
-        )
-    
-    # --- Visualisasi Silhouette Score ---
+        st.download_button("📥 Download Scatter (PDF)", buf_pdf.getvalue(), f"scatter_{feat_x}_{feat_y}.pdf", "application/pdf", use_container_width=True)
+
+    # =========================================================================
+    # 2. SILHOUETTE SCORE
+    # =========================================================================
     st.markdown("---")
-    st.subheader("Analisis Plot Silhouette")
+    st.subheader("2. Analisis Plot Silhouette")
     data_matriks = data_clustering[features_for_scaling].values
     labels = plot_args['labels']
     label_map = plot_args.get('label_map', {})
-    n_clusters_unique = len(np.unique(labels))
-
-    # 1. Inisialisasi fig_sil sebagai None
+    
     fig_sil = None
     plot_title = "silhouette_score" 
 
+    # Logic DBSCAN vs KMeans
     if method_name == "DBSCAN":
         mask_non_noise = (labels != -1)
-        if np.sum(mask_non_noise) > 0:
+        if np.sum(mask_non_noise) > 1: # Minimal 2 data bukan noise
             labels_filtered = labels[mask_non_noise]
-            n_clusters_filtered = len(np.unique(labels_filtered))
-            if n_clusters_filtered > 1:
-                st.write("Plot Silhouette (Tanpa Noise):")
-                plot_title = f"{method_name} (K={n_clusters_filtered})"
+            if len(np.unique(labels_filtered)) > 1: # Minimal 2 cluster
+                plot_title = f"{method_name} (Tanpa Noise)"
                 fig_sil = visualisasi_silhouette_full(data_matriks[mask_non_noise], labels_filtered, label_map, plot_title)
             else:
-                st.info("Silhouette tidak ditampilkan (kurang dari 2 cluster tanpa noise).")
+                st.info("Hanya terbentuk 1 cluster valid (sisanya noise). Silhouette tidak ditampilkan.")
         else:
-            st.info("Semua data adalah noise, Silhouette tidak dapat dibuat.")
-    elif method_name == "Intelligent K-Means" and n_clusters_unique > 1:
-        plot_title = f"{method_name} (K={n_clusters_unique})"
-        fig_sil = visualisasi_silhouette_full(
-                data_matriks, labels, label_map, plot_title
-            )  
+            st.info("Data didominasi Noise, Silhouette tidak dapat dibuat.")
+    elif len(np.unique(labels)) > 1:
+        plot_title = f"{method_name}"
+        fig_sil = visualisasi_silhouette_full(data_matriks, labels, label_map, plot_title)  
     else:
-        st.info("Plot Silhouette tidak dapat ditampilkan (K=1).")
-
+        st.info("Jumlah Cluster = 1. Plot Silhouette tidak ditampilkan.")
 
     if fig_sil:
         col_kiri, col_plot, col_kanan = st.columns([1, 3, 1])
-    
         with col_plot:
             st.pyplot(fig_sil, use_container_width=True)
 
         buf_png = io.BytesIO()
         fig_sil.savefig(buf_png, format="png", bbox_inches='tight')
-
         buf_pdf = io.BytesIO()
         fig_sil.savefig(buf_pdf, format="pdf", bbox_inches='tight')
 
-        st.markdown("""
-        <style>
-            [data-testid="stHorizontalBlock"] {
-                gap: 0.25rem; 
-            }
-        </style>
-        """, unsafe_allow_html=True)
-
         dl_col1, dl_col2 = st.columns(2)
         with dl_col1:
-            st.download_button(
-                label="📥 Download as PNG",
-                data=buf_png.getvalue(),
-                file_name=f"silhouette_plot_{method_name}.png",
-                mime="image/png",
-                use_container_width=True
-            )
+            st.download_button("📥 Download Silhouette (PNG)", buf_png.getvalue(), f"sil_plot_{method_name}.png", "image/png", use_container_width=True)
         with dl_col2:
-            st.download_button(
-                label="📥 Download as PDF",
-                data=buf_pdf.getvalue(),
-                file_name=f"silhouette_plot_{method_name}.pdf",
-                mime="application/pdf",
-                use_container_width=True
-            )
+            st.download_button("📥 Download Silhouette (PDF)", buf_pdf.getvalue(), f"sil_plot_{method_name}.pdf", "application/pdf", use_container_width=True)
 
-    st.subheader("Analisis Karakteristik Cluster")
-
-    # --- Bar Chart Distribusi Anggota ---
+    # =========================================================================
+    # 3. RINGKASAN ANGGOTA CLUSTER
+    # =========================================================================
     st.markdown("---")
-    st.subheader("1. Distribusi Anggota Cluster (Bar Chart)")
+    st.subheader("3. Distribusi Anggota Cluster")
     df_ringkasan_label = data_original[['Cluster_Label']].rename(columns={"Cluster_Label": "Cluster"})
-    ringkasan_df, fig_ringkasan = ringkasan_cluster(df_ringkasan_label, f"Ringkasan Anggota Cluster ({method_name})")
-    col_kiri, col_plot, col_kanan = st.columns([1, 3, 1])
+    _, fig_ringkasan = ringkasan_cluster(df_ringkasan_label, f"Ringkasan Anggota Cluster ({method_name})")
     
+    col_kiri, col_plot, col_kanan = st.columns([1, 3, 1])
     with col_plot:
         st.pyplot(fig_ringkasan) 
 
     buf_png = io.BytesIO()
     fig_ringkasan.savefig(buf_png, format="png", bbox_inches='tight')
-
     buf_pdf = io.BytesIO()
     fig_ringkasan.savefig(buf_pdf, format="pdf", bbox_inches='tight')
 
-    st.markdown("""
-    <style>
-        [data-testid="stHorizontalBlock"] {
-            gap: 0.25rem; 
-        }
-    </style>
-    """, unsafe_allow_html=True)
-
     dl_col1, dl_col2 = st.columns(2)
     with dl_col1:
-        st.download_button(
-            label="📥 Download as PNG",
-            data=buf_png.getvalue(),
-            file_name=f"ringkasan_cluster_{method_name}.png",
-            mime="image/png",
-            use_container_width=True
-        )
+        st.download_button("📥 Download Bar Chart (PNG)", buf_png.getvalue(), f"bar_cluster_{method_name}.png", "image/png", use_container_width=True)
     with dl_col2:
-        st.download_button(
-            label="📥 Download as PDF",
-            data=buf_pdf.getvalue(),
-            file_name=f"ringkasan_cluster_{method_name}.pdf",
-            mime="application/pdf",
-            use_container_width=True
-        )
-        
+        st.download_button("📥 Download Bar Chart (PDF)", buf_pdf.getvalue(), f"bar_cluster_{method_name}.pdf", "application/pdf", use_container_width=True)
+
+    # =========================================================================
+    # 4. BOXPLOT (GRID 2 KOLOM)
+    # =========================================================================
+    st.markdown("---")
+    st.subheader("4. Distribusi Fitur per Cluster")
+
+    # A. Persiapan Data (Melt ke Long Format)
     id_vars = ["Nama Wilayah", "Cluster_Label"]
     if 'Cluster_Num' in data_original.columns: id_vars.append('Cluster_Num')
+    
     data_long = data_original.melt(id_vars=id_vars, value_vars=features_for_scaling, var_name="Fitur_Tahun", value_name="Nilai")
+    
+    # Bersihkan nama fitur (buang suffix tahun, misal IPM_2023 -> IPM)
     split_data = data_long['Fitur_Tahun'].str.rsplit('_', n=1, expand=True)
     data_long['Fitur'] = split_data[0]
-    data_long['Tahun'] = split_data[1].astype(int)
+    
+    cluster_order = sorted(data_original['Cluster_Label'].unique())
+    n_features = len(fitur_terpilih_base)
+    
+    # B. Hitung Dimensi Grid (2 Kolom)
+    n_cols = 2
+    n_rows = (n_features + 1) // 2
+    
+    # C. Buat Figure
+    # Lebar 12 inch (cukup ringkas untuk 2 kolom), Tinggi 4.5 inch per baris
+    fig_box, axes = plt.subplots(nrows=n_rows, ncols=n_cols, figsize=(12, 4.5 * n_rows))
+    
+    # Ratakan array axes
+    if n_features <= 2:
+        axes_flat = axes.flatten() if n_features > 1 else [axes]
+    else:
+        axes_flat = axes.flatten()
 
-    st.markdown("---")
-    st.subheader("2. Distribusi Fitur per Cluster (Boxplot per Tahun)")
-    base_feature_to_plot = st.selectbox("Pilih Fitur untuk Boxplot", fitur_terpilih_base, key=f"{method_name}_boxplot_feat")
-    df_boxplot = data_long[data_long['Fitur'] == base_feature_to_plot]
-    sorted_years = sorted(selected_years)
-    cluster_order = sorted(df_boxplot['Cluster_Label'].unique())
-    n_years, n_cols = len(sorted_years), min(len(sorted_years), 3)
-    n_rows = (n_years + n_cols - 1) // n_cols
+    # D. Loop Plotting
+    for i, feature in enumerate(fitur_terpilih_base):
+        ax = axes_flat[i]
+        subset_data = data_long[data_long['Fitur'] == feature]
+        
+        sns.boxplot(
+            data=subset_data, 
+            x='Cluster_Label', 
+            y='Nilai', 
+            hue='Cluster_Label', 
+            order=cluster_order, 
+            palette="Set2", 
+            ax=ax,
+            dodge=False
+        )
+        
+        min_y = min(selected_years)
+        max_y = max(selected_years)
+        
+        # Logika: Jika 1 tahun, tulis (2020). Jika rentang, tulis (2020-2023)
+        if min_y == max_y:
+            judul_lengkap = f"{feature} ({min_y})"
+        else:
+            judul_lengkap = f"{feature} ({min_y}-{max_y})"
 
-    fig_box, axes = plt.subplots(n_rows, n_cols, figsize=(5 * n_cols, 4 * n_rows), squeeze=False)
-    axes = axes.flatten()
-    for i, year in enumerate(sorted_years):
-        ax = axes[i]
-        sns.boxplot(data=df_boxplot[df_boxplot['Tahun'] == year], x='Cluster_Label', y='Nilai', hue='Cluster_Label', order=cluster_order, ax=ax, legend=False)
-        ax.set_title(f"Tahun {year}"); ax.set_xlabel(None); ax.tick_params(axis='x', rotation=30)
-    for j in range(n_years, len(axes)): fig_box.delaxes(axes[j])
-    fig_box.suptitle(f"Distribusi {base_feature_to_plot} per Cluster", fontsize=16)
-    fig_box.tight_layout(rect=[0, 0.03, 1, 0.95])
+        ax.set_title(judul_lengkap, fontsize=14, fontweight='bold')
+        ax.set_ylabel("Nilai Asli", fontsize=10)
+        ax.set_xlabel("")
+        ax.tick_params(axis='x', rotation=15, labelsize=9)
+        ax.grid(True, axis='y', linestyle='--', alpha=0.5)
+        
+        # Hapus legend individual agar rapi
+        if ax.get_legend():
+            ax.get_legend().remove()
 
-  
+    # E. Hapus Slot Kosong (Jika Ganjil)
+    for j in range(n_features, len(axes_flat)):
+        fig_box.delaxes(axes_flat[j])
+        
+    # F. Tambahkan Legend Global di Atas
+    if n_features > 0:
+        handles, labels = axes_flat[0].get_legend_handles_labels()
+        fig_box.legend(handles, labels, loc='upper center', bbox_to_anchor=(0.5, 1.02), ncol=len(cluster_order), title="Legend Cluster")
+
+    plt.tight_layout()
     st.pyplot(fig_box)
 
+    # Download Button Boxplot
     buf_png = io.BytesIO()
     fig_box.savefig(buf_png, format="png", bbox_inches='tight')
-
     buf_pdf = io.BytesIO()
     fig_box.savefig(buf_pdf, format="pdf", bbox_inches='tight')
 
-    st.markdown("""
-    <style>
-        [data-testid="stHorizontalBlock"] {
-            gap: 0.25rem; 
-        }
-    </style>
-    """, unsafe_allow_html=True)
-
     dl_col1, dl_col2 = st.columns(2)
     with dl_col1:
-        st.download_button(
-            label="📥 Download as PNG",
-            data=buf_png.getvalue(),
-            file_name=f"boxplot_{base_feature_to_plot}_{method_name}.png",
-            mime="image/png",
-            use_container_width=True
-        )
+        st.download_button("📥 Download Boxplots (PNG)", buf_png.getvalue(), f"boxplot_grid_{method_name}.png", "image/png", use_container_width=True)
     with dl_col2:
-        st.download_button(
-            label="📥 Download as PDF",
-            data=buf_pdf.getvalue(),
-            file_name=f"boxplot_{base_feature_to_plot}_{method_name}.pdf",
-            mime="application/pdf",
-            use_container_width=True
-        )
+        st.download_button("📥 Download Boxplots (PDF)", buf_pdf.getvalue(), f"boxplot_grid_{method_name}.pdf", "application/pdf", use_container_width=True)
 
+    # =========================================================================
+    # 5. PERBANDINGAN ANTAR TAHUN (SCATTER)
+    # =========================================================================
     if len(selected_years) >= 2:
         st.markdown("---")
-        st.subheader("3. Perbandingan Antar Tahun (per Fitur)")
-        base_feature_scatter = st.selectbox("Pilih Fitur untuk Scatter Plot", fitur_terpilih_base, key=f"{method_name}_scatter_feat")
+        st.subheader("5. Perbandingan Antar Tahun")
+        base_feature_scatter = st.selectbox("Pilih Fitur Analisis", fitur_terpilih_base, key=f"{method_name}_scatter_feat")
         col_scat1, col_scat2 = st.columns(2)
-        year_x = col_scat1.selectbox("Pilih Tahun Sumbu X", selected_years, index=0, key=f"{method_name}_scat_x")
-        year_y = col_scat2.selectbox("Pilih Tahun Sumbu Y", selected_years, index=len(selected_years)-1, key=f"{method_name}_scat_y")
+        year_x = col_scat1.selectbox("Tahun Sumbu X", selected_years, index=0, key=f"{method_name}_scat_x")
+        year_y = col_scat2.selectbox("Tahun Sumbu Y", selected_years, index=len(selected_years)-1, key=f"{method_name}_scat_y")
         feat_x_scat, feat_y_scat = f"{base_feature_scatter}_{year_x}", f"{base_feature_scatter}_{year_y}"
 
-        # 1. Figure Anda dibuat di sini
-        fig_scatter_comp, ax_scatter_comp = plt.subplots(figsize=(4, 3))
+        fig_scatter_comp, ax_scatter_comp = plt.subplots(figsize=(6, 4))
         sns.scatterplot(data=data_original, x=feat_x_scat, y=feat_y_scat, hue='Cluster_Label', ax=ax_scatter_comp, palette="Set1", s=50, alpha=0.7)
         ax_scatter_comp.set_title(f"Perbandingan {base_feature_scatter}: {year_x} vs {year_y}")
         ax_scatter_comp.legend(title="Cluster", bbox_to_anchor=(1.05, 1), loc='upper left')
 
         col_kiri, col_plot, col_kanan = st.columns([1, 3, 1])
-    
         with col_plot:
             st.pyplot(fig_scatter_comp)
 
-
         buf_png = io.BytesIO()
         fig_scatter_comp.savefig(buf_png, format="png", bbox_inches='tight')
-
         buf_pdf = io.BytesIO()
         fig_scatter_comp.savefig(buf_pdf, format="pdf", bbox_inches='tight')
 
-        st.markdown("""
-        <style>
-            [data-testid="stHorizontalBlock"] {
-                gap: 0.25rem; 
-            }
-        </style>
-        """, unsafe_allow_html=True)
-
         dl_col1, dl_col2 = st.columns(2)
         with dl_col1:
-            st.download_button(
-                label="📥 Download as PNG",
-                data=buf_png.getvalue(),
-                file_name=f"perbandingan_{base_feature_scatter}_{year_x}_vs_{year_y}.png",
-                mime="image/png",
-                use_container_width=True
-            )
+            st.download_button("📥 Download Comparison (PNG)", buf_png.getvalue(), "compare.png", "image/png", use_container_width=True)
         with dl_col2:
-            st.download_button(
-                label="📥 Download as PDF",
-                data=buf_pdf.getvalue(),
-                file_name=f"perbandingan_{base_feature_scatter}_{year_x}_vs_{year_y}.pdf",
-                mime="application/pdf",
-                use_container_width=True
-            )
+            st.download_button("📥 Download Comparison (PDF)", buf_pdf.getvalue(), "compare.pdf", "application/pdf", use_container_width=True)
 
-    st.subheader("Data Asli dengan Hasil Cluster")
+    # =========================================================================
+    # 6. TABEL DATA & PETA
+    # =========================================================================
+    st.markdown("---")
+    st.subheader("Data Hasil Clustering")
     column_order = ["Nama Wilayah", "Cluster_Label"] + features_for_scaling
     st.dataframe(data_original[column_order], use_container_width=True)
 
@@ -595,9 +540,10 @@ def display_clustering_results(
     geojson_data = load_geojson('indonesia_kabupaten.geojson')
 
     if geojson_data:
-        map_object = create_cluster_map(data_original, geojson_data, fitur_terpilih_base)        
+        map_object = create_cluster_map(data_original, geojson_data, fitur_terpilih_base)
         st_folium(map_object, use_container_width=True, height=600)
-        st.caption("Arahkan kursor ke wilayah untuk melihat namanya. Wilayah berwarna abu-abu tidak termasuk dalam analisis atau merupakan noise.")
+        st.caption("Arahkan kursor ke wilayah untuk melihat detail.")
+
 
 st.set_page_config(page_title="Clustering", page_icon="🔬", layout="wide")
 st.title("🔬 Laman Analisis Clustering")
